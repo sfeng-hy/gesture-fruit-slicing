@@ -37,7 +37,8 @@ const state = {
 
 const SLASH_TRAIL_MS = 620;
 const SLASH_SPEED_WINDOW_MS = 180;
-const GESTURE_LOST_GRACE_MS = 420;
+const GESTURE_LOST_GRACE_MS = 700;
+const SLASH_INTERPOLATE_STEP = 26;
 
 const fruitTypes = [
   { name: "西瓜", color: "#35b55f", flesh: "#ff4562", score: 10 },
@@ -121,6 +122,22 @@ function spawnFruit() {
 function addSlashPoint(x, y, active = true) {
   const now = performance.now();
   state.pointerActive = active;
+
+  const last = state.slash[state.slash.length - 1];
+  if (last) {
+    const distance = Math.hypot(x - last.x, y - last.y);
+    const steps = Math.min(10, Math.floor(distance / SLASH_INTERPOLATE_STEP));
+
+    for (let i = 1; i <= steps; i += 1) {
+      const ratio = i / (steps + 1);
+      state.slash.push({
+        x: last.x + (x - last.x) * ratio,
+        y: last.y + (y - last.y) * ratio,
+        time: last.time + (now - last.time) * ratio,
+      });
+    }
+  }
+
   state.slash.push({ x, y, time: now });
   state.slash = state.slash.filter((point) => now - point.time <= SLASH_TRAIL_MS);
 }
@@ -133,18 +150,18 @@ function clearGestureSlash(force = false) {
 }
 
 function isFingerExtended(hand, tipIndex, pipIndex) {
-  return hand[tipIndex].y < hand[pipIndex].y - 0.035;
+  return hand[tipIndex].y < hand[pipIndex].y - 0.02;
 }
 
 function isFingerCurled(hand, tipIndex, pipIndex) {
-  return hand[tipIndex].y > hand[pipIndex].y - 0.01;
+  return hand[tipIndex].y > hand[pipIndex].y - 0.05;
 }
 
 function isThumbCurled(hand) {
   const thumbTip = hand[4];
   const thumbIp = hand[3];
   const indexMcp = hand[5];
-  return Math.abs(thumbTip.x - indexMcp.x) < Math.abs(thumbIp.x - indexMcp.x) + 0.03;
+  return Math.abs(thumbTip.x - indexMcp.x) < Math.abs(thumbIp.x - indexMcp.x) + 0.08;
 }
 
 function isIndexOnlyPose(hand) {
