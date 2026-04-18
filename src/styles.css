@@ -115,18 +115,21 @@ h1 {
 }
 
 #camera {
+  z-index: 0;
   object-fit: cover;
-  opacity: 0.18;
+  opacity: 0.68;
   transform: scaleX(-1);
 }
 
 #gameCanvas {
+  z-index: 1;
   cursor: crosshair;
 }
 
 .overlay {
   position: absolute;
   inset: 0;
+  z-index: 2;
   display: grid;
   place-content: center;
   gap: 14px;

@@ -26,6 +26,10 @@ const state = {
   pointerActive: false,
   inputMode: "鼠标",
   gameStartedAt: 0,
+  cameraReady: false,
+  handsReady: false,
+  handsLoopStarted: false,
+  hands: null,
 };
 
 const fruitTypes = [
@@ -48,7 +52,8 @@ function getStageSize() {
   return { width: rect.width, height: rect.height };
 }
 
-function resetGame() {
+async function resetGame() {
+  await ensureCameraAndHands();
   state.running = true;
   state.paused = false;
   state.score = 0;
@@ -63,7 +68,9 @@ function resetGame() {
   state.gameStartedAt = performance.now();
   overlay.classList.add("hidden");
   updateHud();
-  statusText.textContent = "快速挥动食指或按住鼠标拖动切水果，避开炸弹。";
+  statusText.textContent = state.cameraReady
+    ? "摄像头预览已启动。快速挥动食指或按住鼠标拖动切水果，避开炸弹。"
+    : "摄像头不可用。可按住鼠标拖动切水果。";
 }
 
 function updateHud() {
@@ -385,10 +392,43 @@ function bindPointerFallback() {
   });
 }
 
+async function startCameraPreview() {
+  if (state.cameraReady) return true;
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    statusText.textContent = "当前浏览器不支持摄像头访问，已使用鼠标/触控模式。";
+    return false;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        facingMode: "user",
+      },
+      audio: false,
+    });
+    cameraVideo.srcObject = stream;
+    await cameraVideo.play();
+    state.cameraReady = true;
+    statusText.textContent = "摄像头画面已显示，正在准备手势识别。";
+    return true;
+  } catch (error) {
+    state.cameraReady = false;
+    statusText.textContent = "摄像头权限未开启或不可用，已使用鼠标/触控模式。";
+    return false;
+  }
+}
+
 async function initHands() {
-  if (!window.Hands || !window.Camera) {
-    statusText.textContent = "MediaPipe 未加载，已使用鼠标/触控模式。";
-    return;
+  if (state.handsReady) return true;
+
+  if (!window.Hands) {
+    statusText.textContent = state.cameraReady
+      ? "摄像头画面已显示；MediaPipe 未加载，暂用鼠标/触控切割。"
+      : "MediaPipe 未加载，已使用鼠标/触控模式。";
+    return false;
   }
 
   const hands = new window.Hands({
@@ -413,34 +453,52 @@ async function initHands() {
     addSlashPoint(x, y, true);
   });
 
-  try {
-    const camera = new window.Camera(cameraVideo, {
-      onFrame: async () => {
-        await hands.send({ image: cameraVideo });
-      },
-      width: 1280,
-      height: 720,
-    });
-    await camera.start();
-    statusText.textContent = "摄像头已启动。快速挥动食指切水果。";
-  } catch (error) {
-    statusText.textContent = "摄像头不可用，已使用鼠标/触控模式。";
+  state.hands = hands;
+  state.handsReady = true;
+  startHandsLoop();
+  statusText.textContent = "摄像头画面已显示，手势识别已启动。";
+  return true;
+}
+
+function startHandsLoop() {
+  if (state.handsLoopStarted || !state.hands) return;
+  state.handsLoopStarted = true;
+
+  const detect = async () => {
+    if (state.cameraReady && cameraVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+      try {
+        await state.hands.send({ image: cameraVideo });
+      } catch (error) {
+        statusText.textContent = "手势识别暂时不可用，可继续用鼠标/触控切割。";
+      }
+    }
+    requestAnimationFrame(detect);
+  };
+
+  requestAnimationFrame(detect);
+}
+
+async function ensureCameraAndHands() {
+  const hasCamera = await startCameraPreview();
+  if (hasCamera) {
+    await initHands();
   }
 }
 
-startButton.addEventListener("click", () => {
+startButton.addEventListener("click", async () => {
   overlay.querySelector("h2").textContent = "准备切水果";
   startButton.textContent = "开始游戏";
-  resetGame();
+  await resetGame();
 });
 
-restartButton.addEventListener("click", resetGame);
+restartButton.addEventListener("click", () => {
+  resetGame();
+});
 pauseButton.addEventListener("click", togglePause);
 window.addEventListener("resize", resizeCanvas);
 
 resizeCanvas();
 bindPointerFallback();
-initHands();
 requestAnimationFrame((now) => {
   state.lastFrame = now;
   requestAnimationFrame(frame);
