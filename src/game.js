@@ -68,6 +68,7 @@ async function resetGame() {
   state.particles = [];
   state.slash = [];
   state.gameStartedAt = performance.now();
+  document.body.classList.add("playing");
   overlay.classList.add("hidden");
   updateHud();
   statusText.textContent = state.cameraReady
@@ -90,7 +91,7 @@ function spawnFruit() {
   const { width, height } = getStageSize();
   const isBomb = Math.random() < 0.16;
   const type = fruitTypes[Math.floor(Math.random() * fruitTypes.length)];
-  const radius = randomBetween(24, 38);
+  const radius = randomBetween(42, 62);
 
   state.fruits.push({
     id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
@@ -350,6 +351,7 @@ function frame(now) {
 function endGame() {
   state.running = false;
   state.paused = false;
+  document.body.classList.remove("playing");
   overlay.classList.remove("hidden");
   overlay.querySelector("h2").textContent = `本局得分 ${state.score}`;
   overlay.querySelector("p").textContent = "点击开始游戏再次挑战。";
@@ -360,6 +362,7 @@ function endGame() {
 function togglePause() {
   if (!state.running) return;
   state.paused = !state.paused;
+  document.body.classList.toggle("playing", !state.paused);
   pauseButton.textContent = state.paused ? "继续" : "暂停";
   statusText.textContent = state.paused ? "已暂停。" : "继续游戏。";
 }
