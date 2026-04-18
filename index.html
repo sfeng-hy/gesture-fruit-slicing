@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>手势切水果</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="hero">
+        <p class="eyebrow">Gesture Fruit Slicing</p>
+        <h1>用食指轨迹切开水果</h1>
+        <p class="intro">
+          摄像头识别食指轨迹作为刀光，快速挥动切水果，避开炸弹，争取更高连击。
+          如果摄像头或 MediaPipe 不可用，可直接用鼠标或触控体验核心玩法。
+        </p>
+      </section>
+
+      <section class="game-card">
+        <div class="hud" aria-label="游戏状态">
+          <div>
+            <span>分数</span>
+            <strong id="score">0</strong>
+          </div>
+          <div>
+            <span>连击</span>
+            <strong id="combo">0</strong>
+          </div>
+          <div>
+            <span>时间</span>
+            <strong id="timer">60</strong>
+          </div>
+          <div>
+            <span>模式</span>
+            <strong id="inputMode">鼠标</strong>
+          </div>
+        </div>
+
+        <div class="stage-wrap">
+          <video id="camera" playsinline muted></video>
+          <canvas id="gameCanvas" width="1280" height="720"></canvas>
+          <div id="overlay" class="overlay">
+            <h2>准备切水果</h2>
+            <p>允许摄像头后挥动食指，或按住鼠标拖动生成刀光。</p>
+            <button id="startButton" type="button">开始游戏</button>
+          </div>
+        </div>
+
+        <div class="controls">
+          <button id="restartButton" type="button">重新开始</button>
+          <button id="pauseButton" type="button">暂停</button>
+          <p id="statusText">等待开始。握拳暂停功能将在接入完整手势分类后启用。</p>
+        </div>
+      </section>
+    </main>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="./src/game.js"></script>
+  </body>
+</html>

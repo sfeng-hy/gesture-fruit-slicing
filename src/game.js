@@ -1,0 +1,447 @@
+const canvas = document.querySelector("#gameCanvas");
+const ctx = canvas.getContext("2d");
+const cameraVideo = document.querySelector("#camera");
+const scoreEl = document.querySelector("#score");
+const comboEl = document.querySelector("#combo");
+const timerEl = document.querySelector("#timer");
+const modeEl = document.querySelector("#inputMode");
+const overlay = document.querySelector("#overlay");
+const startButton = document.querySelector("#startButton");
+const restartButton = document.querySelector("#restartButton");
+const pauseButton = document.querySelector("#pauseButton");
+const statusText = document.querySelector("#statusText");
+
+const state = {
+  running: false,
+  paused: false,
+  score: 0,
+  combo: 0,
+  comboUntil: 0,
+  timeLeft: 60,
+  lastFrame: 0,
+  spawnTimer: 0,
+  fruits: [],
+  particles: [],
+  slash: [],
+  pointerActive: false,
+  inputMode: "鼠标",
+  gameStartedAt: 0,
+};
+
+const fruitTypes = [
+  { name: "西瓜", color: "#35b55f", flesh: "#ff4562", score: 10 },
+  { name: "橙子", color: "#ff9e25", flesh: "#ffd45a", score: 8 },
+  { name: "蓝莓", color: "#4d62c8", flesh: "#8ca3ff", score: 12 },
+  { name: "苹果", color: "#e83b45", flesh: "#fff0c8", score: 10 },
+];
+
+function resizeCanvas() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+function getStageSize() {
+  const rect = canvas.getBoundingClientRect();
+  return { width: rect.width, height: rect.height };
+}
+
+function resetGame() {
+  state.running = true;
+  state.paused = false;
+  state.score = 0;
+  state.combo = 0;
+  state.comboUntil = 0;
+  state.timeLeft = 60;
+  state.lastFrame = performance.now();
+  state.spawnTimer = 0;
+  state.fruits = [];
+  state.particles = [];
+  state.slash = [];
+  state.gameStartedAt = performance.now();
+  overlay.classList.add("hidden");
+  updateHud();
+  statusText.textContent = "快速挥动食指或按住鼠标拖动切水果，避开炸弹。";
+}
+
+function updateHud() {
+  scoreEl.textContent = state.score;
+  comboEl.textContent = state.combo;
+  timerEl.textContent = Math.max(0, Math.ceil(state.timeLeft));
+  modeEl.textContent = state.inputMode;
+}
+
+function randomBetween(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+function spawnFruit() {
+  const { width, height } = getStageSize();
+  const isBomb = Math.random() < 0.16;
+  const type = fruitTypes[Math.floor(Math.random() * fruitTypes.length)];
+  const radius = randomBetween(24, 38);
+
+  state.fruits.push({
+    id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
+    isBomb,
+    type,
+    x: randomBetween(radius + 30, width - radius - 30),
+    y: height + radius,
+    vx: randomBetween(-90, 90),
+    vy: randomBetween(-760, -560),
+    gravity: randomBetween(900, 1080),
+    radius,
+    rotation: randomBetween(0, Math.PI * 2),
+    spin: randomBetween(-5, 5),
+    state: "flying",
+  });
+}
+
+function addSlashPoint(x, y, active = true) {
+  const now = performance.now();
+  state.pointerActive = active;
+  state.slash.push({ x, y, time: now });
+  state.slash = state.slash.filter((point) => now - point.time <= 240);
+}
+
+function getSlashSpeed() {
+  if (state.slash.length < 2) return 0;
+  const first = state.slash[0];
+  const last = state.slash[state.slash.length - 1];
+  const distance = Math.hypot(last.x - first.x, last.y - first.y);
+  const seconds = Math.max((last.time - first.time) / 1000, 0.016);
+  return distance / seconds;
+}
+
+function lineIntersectsCircle(a, b, circle) {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const acx = circle.x - a.x;
+  const acy = circle.y - a.y;
+  const lengthSq = abx * abx + aby * aby;
+  const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, (acx * abx + acy * aby) / lengthSq));
+  const closestX = a.x + abx * t;
+  const closestY = a.y + aby * t;
+  return Math.hypot(circle.x - closestX, circle.y - closestY) <= circle.radius;
+}
+
+function slashHitsFruit(fruit) {
+  if (getSlashSpeed() < 620 || state.slash.length < 2) return false;
+
+  for (let i = 1; i < state.slash.length; i += 1) {
+    if (lineIntersectsCircle(state.slash[i - 1], state.slash[i], fruit)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function sliceFruit(fruit) {
+  fruit.state = "sliced";
+
+  if (fruit.isBomb) {
+    state.combo = 0;
+    state.score = Math.max(0, state.score - 35);
+    statusText.textContent = "切到炸弹，扣 35 分。";
+    burst(fruit.x, fruit.y, "#2b2520", 26);
+    shakeStage();
+    return;
+  }
+
+  const now = performance.now();
+  state.combo = now <= state.comboUntil ? state.combo + 1 : 1;
+  state.comboUntil = now + 520;
+  const multiplier = state.combo >= 3 ? 2 : 1;
+  state.score += fruit.type.score * multiplier;
+  statusText.textContent = state.combo >= 3 ? `连击 x${state.combo}，分数翻倍。` : `切中${fruit.type.name}。`;
+  burst(fruit.x, fruit.y, fruit.type.flesh, 22);
+}
+
+function burst(x, y, color, amount) {
+  for (let i = 0; i < amount; i += 1) {
+    state.particles.push({
+      x,
+      y,
+      vx: randomBetween(-260, 260),
+      vy: randomBetween(-320, 120),
+      life: randomBetween(0.32, 0.72),
+      maxLife: 0.72,
+      size: randomBetween(3, 8),
+      color,
+    });
+  }
+}
+
+function shakeStage() {
+  canvas.animate(
+    [
+      { transform: "translate(0, 0)" },
+      { transform: "translate(-8px, 5px)" },
+      { transform: "translate(7px, -4px)" },
+      { transform: "translate(0, 0)" },
+    ],
+    { duration: 220, easing: "ease-out" },
+  );
+}
+
+function update(dt) {
+  if (!state.running || state.paused) return;
+
+  state.timeLeft -= dt;
+  state.spawnTimer -= dt;
+
+  if (state.spawnTimer <= 0) {
+    const batch = Math.random() < 0.28 ? 2 : 1;
+    for (let i = 0; i < batch; i += 1) spawnFruit();
+    state.spawnTimer = randomBetween(0.42, 0.78);
+  }
+
+  const { height } = getStageSize();
+  for (const fruit of state.fruits) {
+    fruit.vy += fruit.gravity * dt;
+    fruit.x += fruit.vx * dt;
+    fruit.y += fruit.vy * dt;
+    fruit.rotation += fruit.spin * dt;
+
+    if (fruit.state === "flying" && slashHitsFruit(fruit)) {
+      sliceFruit(fruit);
+    }
+
+    if (fruit.y > height + fruit.radius * 2) {
+      fruit.state = "missed";
+    }
+  }
+
+  state.fruits = state.fruits.filter((fruit) => fruit.state === "flying");
+
+  for (const particle of state.particles) {
+    particle.vy += 780 * dt;
+    particle.x += particle.vx * dt;
+    particle.y += particle.vy * dt;
+    particle.life -= dt;
+  }
+
+  state.particles = state.particles.filter((particle) => particle.life > 0);
+
+  const now = performance.now();
+  state.slash = state.slash.filter((point) => now - point.time <= 240);
+  if (now > state.comboUntil) state.combo = 0;
+
+  if (state.timeLeft <= 0) {
+    endGame();
+  }
+
+  updateHud();
+}
+
+function drawFruit(fruit) {
+  ctx.save();
+  ctx.translate(fruit.x, fruit.y);
+  ctx.rotate(fruit.rotation);
+
+  if (fruit.isBomb) {
+    ctx.fillStyle = "#2b2520";
+    ctx.beginPath();
+    ctx.arc(0, 0, fruit.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#ffdb66";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(8, -fruit.radius + 6);
+    ctx.quadraticCurveTo(20, -fruit.radius - 18, 34, -fruit.radius - 8);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = fruit.type.color;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, fruit.radius * 0.95, fruit.radius, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = fruit.type.flesh;
+    ctx.globalAlpha = 0.55;
+    ctx.beginPath();
+    ctx.ellipse(-fruit.radius * 0.18, -fruit.radius * 0.12, fruit.radius * 0.34, fruit.radius * 0.46, -0.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = "#2c8f5a";
+    ctx.fillRect(-2, -fruit.radius - 10, 5, 16);
+  }
+
+  ctx.restore();
+}
+
+function drawSlash() {
+  if (state.slash.length < 2) return;
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  for (let i = 1; i < state.slash.length; i += 1) {
+    const age = performance.now() - state.slash[i].time;
+    const alpha = Math.max(0, 1 - age / 240);
+    ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+    ctx.lineWidth = 18 * alpha + 2;
+    ctx.beginPath();
+    ctx.moveTo(state.slash[i - 1].x, state.slash[i - 1].y);
+    ctx.lineTo(state.slash[i].x, state.slash[i].y);
+    ctx.stroke();
+
+    ctx.strokeStyle = `rgba(255, 209, 80, ${alpha})`;
+    ctx.lineWidth = 5 * alpha + 1;
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function drawParticles() {
+  for (const particle of state.particles) {
+    const alpha = Math.max(0, particle.life / particle.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = particle.color;
+    ctx.beginPath();
+    ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawBackground() {
+  const { width, height } = getStageSize();
+  ctx.clearRect(0, 0, width, height);
+  ctx.save();
+  ctx.globalAlpha = 0.18;
+  ctx.fillStyle = "#ffffff";
+  for (let i = 0; i < 6; i += 1) {
+    ctx.beginPath();
+    ctx.arc((i * width) / 5, height * 0.18 + Math.sin(i) * 30, 54, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function draw() {
+  drawBackground();
+  for (const fruit of state.fruits) drawFruit(fruit);
+  drawParticles();
+  drawSlash();
+}
+
+function frame(now) {
+  const dt = Math.min((now - state.lastFrame) / 1000, 0.033);
+  state.lastFrame = now;
+  update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+
+function endGame() {
+  state.running = false;
+  state.paused = false;
+  overlay.classList.remove("hidden");
+  overlay.querySelector("h2").textContent = `本局得分 ${state.score}`;
+  overlay.querySelector("p").textContent = "点击开始游戏再次挑战。";
+  startButton.textContent = "再来一局";
+  statusText.textContent = "游戏结束。";
+}
+
+function togglePause() {
+  if (!state.running) return;
+  state.paused = !state.paused;
+  pauseButton.textContent = state.paused ? "继续" : "暂停";
+  statusText.textContent = state.paused ? "已暂停。" : "继续游戏。";
+}
+
+function canvasPointFromEvent(event) {
+  const rect = canvas.getBoundingClientRect();
+  const source = event.touches ? event.touches[0] : event;
+  return {
+    x: source.clientX - rect.left,
+    y: source.clientY - rect.top,
+  };
+}
+
+function bindPointerFallback() {
+  canvas.addEventListener("pointerdown", (event) => {
+    state.inputMode = "鼠标";
+    state.pointerActive = true;
+    const point = canvasPointFromEvent(event);
+    addSlashPoint(point.x, point.y, true);
+    updateHud();
+  });
+
+  canvas.addEventListener("pointermove", (event) => {
+    if (!state.pointerActive && event.pointerType !== "mouse") return;
+    if (event.pointerType === "mouse" && event.buttons !== 1) return;
+    const point = canvasPointFromEvent(event);
+    addSlashPoint(point.x, point.y, true);
+  });
+
+  window.addEventListener("pointerup", () => {
+    state.pointerActive = false;
+  });
+}
+
+async function initHands() {
+  if (!window.Hands || !window.Camera) {
+    statusText.textContent = "MediaPipe 未加载，已使用鼠标/触控模式。";
+    return;
+  }
+
+  const hands = new window.Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+  });
+
+  hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.65,
+    minTrackingConfidence: 0.65,
+  });
+
+  hands.onResults((results) => {
+    const hand = results.multiHandLandmarks && results.multiHandLandmarks[0];
+    if (!hand) return;
+    const { width, height } = getStageSize();
+    const indexTip = hand[8];
+    const x = (1 - indexTip.x) * width;
+    const y = indexTip.y * height;
+    state.inputMode = "手势";
+    addSlashPoint(x, y, true);
+  });
+
+  try {
+    const camera = new window.Camera(cameraVideo, {
+      onFrame: async () => {
+        await hands.send({ image: cameraVideo });
+      },
+      width: 1280,
+      height: 720,
+    });
+    await camera.start();
+    statusText.textContent = "摄像头已启动。快速挥动食指切水果。";
+  } catch (error) {
+    statusText.textContent = "摄像头不可用，已使用鼠标/触控模式。";
+  }
+}
+
+startButton.addEventListener("click", () => {
+  overlay.querySelector("h2").textContent = "准备切水果";
+  startButton.textContent = "开始游戏";
+  resetGame();
+});
+
+restartButton.addEventListener("click", resetGame);
+pauseButton.addEventListener("click", togglePause);
+window.addEventListener("resize", resizeCanvas);
+
+resizeCanvas();
+bindPointerFallback();
+initHands();
+requestAnimationFrame((now) => {
+  state.lastFrame = now;
+  requestAnimationFrame(frame);
+});
