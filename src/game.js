@@ -12,6 +12,7 @@ const pauseButton = document.querySelector("#pauseButton");
 const fullscreenButton = document.querySelector("#fullscreenButton");
 const statusText = document.querySelector("#statusText");
 const stageWrap = document.querySelector(".stage-wrap");
+const explosionFx = document.querySelector("#explosionFx");
 
 const state = {
   running: false,
@@ -33,6 +34,7 @@ const state = {
   handsLoopStarted: false,
   hands: null,
   lastGestureSeenAt: 0,
+  audioContext: null,
 };
 
 const SLASH_TRAIL_MS = 620;
@@ -61,6 +63,7 @@ function getStageSize() {
 }
 
 async function resetGame() {
+  await ensureAudio();
   await ensureCameraAndHands();
   state.running = true;
   state.paused = false;
@@ -91,6 +94,91 @@ function updateHud() {
 
 function randomBetween(min, max) {
   return min + Math.random() * (max - min);
+}
+
+async function ensureAudio() {
+  if (!state.audioContext) {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return null;
+    state.audioContext = new AudioContextClass();
+  }
+
+  if (state.audioContext.state === "suspended") {
+    await state.audioContext.resume();
+  }
+
+  return state.audioContext;
+}
+
+function playSliceSound() {
+  const audio = state.audioContext;
+  if (!audio) return;
+
+  const now = audio.currentTime;
+  const osc = audio.createOscillator();
+  const gain = audio.createGain();
+  const filter = audio.createBiquadFilter();
+
+  osc.type = "triangle";
+  osc.frequency.setValueAtTime(randomBetween(620, 780), now);
+  osc.frequency.exponentialRampToValueAtTime(randomBetween(180, 240), now + 0.11);
+  filter.type = "highpass";
+  filter.frequency.setValueAtTime(420, now);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(0.18, now + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+
+  osc.connect(filter);
+  filter.connect(gain);
+  gain.connect(audio.destination);
+  osc.start(now);
+  osc.stop(now + 0.14);
+}
+
+function playBombSound() {
+  const audio = state.audioContext;
+  if (!audio) return;
+
+  const now = audio.currentTime;
+  const duration = 0.85;
+  const sampleRate = audio.sampleRate;
+  const buffer = audio.createBuffer(1, sampleRate * duration, sampleRate);
+  const data = buffer.getChannelData(0);
+
+  for (let i = 0; i < data.length; i += 1) {
+    const t = i / data.length;
+    data[i] = (Math.random() * 2 - 1) * (1 - t) * (1 - t * 0.35);
+  }
+
+  const noise = audio.createBufferSource();
+  const noiseGain = audio.createGain();
+  const lowpass = audio.createBiquadFilter();
+  const boom = audio.createOscillator();
+  const boomGain = audio.createGain();
+
+  noise.buffer = buffer;
+  lowpass.type = "lowpass";
+  lowpass.frequency.setValueAtTime(900, now);
+  lowpass.frequency.exponentialRampToValueAtTime(90, now + duration);
+  noiseGain.gain.setValueAtTime(0.45, now);
+  noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+  boom.type = "sine";
+  boom.frequency.setValueAtTime(95, now);
+  boom.frequency.exponentialRampToValueAtTime(34, now + 0.45);
+  boomGain.gain.setValueAtTime(0.55, now);
+  boomGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.6);
+
+  noise.connect(lowpass);
+  lowpass.connect(noiseGain);
+  noiseGain.connect(audio.destination);
+  boom.connect(boomGain);
+  boomGain.connect(audio.destination);
+
+  noise.start(now);
+  noise.stop(now + duration);
+  boom.start(now);
+  boom.stop(now + 0.65);
 }
 
 function spawnFruit() {
@@ -215,7 +303,9 @@ function sliceFruit(fruit) {
     state.combo = 0;
     state.score = Math.max(0, state.score - 35);
     statusText.textContent = "切到炸弹，扣 35 分。";
-    burst(fruit.x, fruit.y, "#2b2520", 26);
+    playBombSound();
+    triggerExplosion();
+    burst(fruit.x, fruit.y, "#2b2520", 44);
     shakeStage();
     return;
   }
@@ -226,6 +316,7 @@ function sliceFruit(fruit) {
   const multiplier = state.combo >= 3 ? 2 : 1;
   state.score += fruit.type.score * multiplier;
   statusText.textContent = state.combo >= 3 ? `连击 x${state.combo}，分数翻倍。` : `切中${fruit.type.name}。`;
+  playSliceSound();
   burst(fruit.x, fruit.y, fruit.type.flesh, 22);
 }
 
@@ -245,15 +336,27 @@ function burst(x, y, color, amount) {
 }
 
 function shakeStage() {
-  canvas.animate(
+  stageWrap.animate(
     [
       { transform: "translate(0, 0)" },
-      { transform: "translate(-8px, 5px)" },
-      { transform: "translate(7px, -4px)" },
+      { transform: "translate(-16px, 10px)" },
+      { transform: "translate(14px, -8px)" },
+      { transform: "translate(-10px, -6px)" },
+      { transform: "translate(8px, 5px)" },
       { transform: "translate(0, 0)" },
     ],
-    { duration: 220, easing: "ease-out" },
+    { duration: 420, easing: "ease-out" },
   );
+}
+
+function triggerExplosion() {
+  explosionFx.classList.remove("active");
+  void explosionFx.offsetWidth;
+  explosionFx.classList.add("active");
+
+  window.setTimeout(() => {
+    explosionFx.classList.remove("active");
+  }, 760);
 }
 
 function update(dt) {

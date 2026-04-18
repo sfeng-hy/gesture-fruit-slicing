@@ -109,10 +109,117 @@ body {
   cursor: crosshair;
 }
 
-.overlay {
+.explosion-fx {
   position: absolute;
   inset: 0;
   z-index: 2;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.explosion-fx.active {
+  animation: blast-flash 720ms ease-out;
+}
+
+.explosion-core,
+.explosion-ring,
+.explosion-smoke {
+  position: absolute;
+  border-radius: 999px;
+  transform: scale(0);
+}
+
+.explosion-core {
+  width: 42vmax;
+  height: 42vmax;
+  background:
+    radial-gradient(circle, #fff8bd 0 12%, #ffb11f 18% 34%, #ff3b16 42% 58%, rgba(49, 20, 14, 0) 70%);
+  filter: blur(1px);
+}
+
+.explosion-ring {
+  width: 18vmax;
+  height: 18vmax;
+  border: 2.5vmax solid rgba(255, 240, 160, 0.9);
+  box-shadow: 0 0 8vmax rgba(255, 71, 28, 0.8);
+}
+
+.explosion-smoke {
+  width: 110vmax;
+  height: 110vmax;
+  background: radial-gradient(circle, rgba(30, 24, 20, 0.62), rgba(30, 24, 20, 0.2) 42%, transparent 68%);
+}
+
+.explosion-fx.active .explosion-core {
+  animation: blast-core 720ms ease-out;
+}
+
+.explosion-fx.active .explosion-ring {
+  animation: blast-ring 720ms ease-out;
+}
+
+.explosion-fx.active .explosion-smoke {
+  animation: blast-smoke 720ms ease-out;
+}
+
+@keyframes blast-flash {
+  0%,
+  12% {
+    opacity: 1;
+    background: rgba(255, 244, 190, 0.92);
+  }
+  100% {
+    opacity: 0;
+    background: rgba(255, 55, 20, 0);
+  }
+}
+
+@keyframes blast-core {
+  0% {
+    transform: scale(0.1);
+    opacity: 1;
+  }
+  65% {
+    transform: scale(2.7);
+    opacity: 0.86;
+  }
+  100% {
+    transform: scale(3.4);
+    opacity: 0;
+  }
+}
+
+@keyframes blast-ring {
+  0% {
+    transform: scale(0.1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(5.2);
+    opacity: 0;
+  }
+}
+
+@keyframes blast-smoke {
+  0% {
+    transform: scale(0.15);
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
   display: grid;
   place-content: center;
   gap: 14px;
