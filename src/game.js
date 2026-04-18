@@ -91,7 +91,7 @@ function spawnFruit() {
   const { width, height } = getStageSize();
   const isBomb = Math.random() < 0.16;
   const type = fruitTypes[Math.floor(Math.random() * fruitTypes.length)];
-  const radius = randomBetween(42, 62);
+  const radius = randomBetween(64, 88);
 
   state.fruits.push({
     id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
@@ -114,6 +114,34 @@ function addSlashPoint(x, y, active = true) {
   state.pointerActive = active;
   state.slash.push({ x, y, time: now });
   state.slash = state.slash.filter((point) => now - point.time <= 240);
+}
+
+function clearGestureSlash() {
+  state.slash = [];
+  state.pointerActive = false;
+}
+
+function isFingerExtended(hand, tipIndex, pipIndex) {
+  return hand[tipIndex].y < hand[pipIndex].y - 0.035;
+}
+
+function isFingerCurled(hand, tipIndex, pipIndex) {
+  return hand[tipIndex].y > hand[pipIndex].y - 0.01;
+}
+
+function isThumbCurled(hand) {
+  const thumbTip = hand[4];
+  const thumbIp = hand[3];
+  const indexMcp = hand[5];
+  return Math.abs(thumbTip.x - indexMcp.x) < Math.abs(thumbIp.x - indexMcp.x) + 0.03;
+}
+
+function isIndexOnlyPose(hand) {
+  const indexExtended = isFingerExtended(hand, 8, 6);
+  const middleCurled = isFingerCurled(hand, 12, 10);
+  const ringCurled = isFingerCurled(hand, 16, 14);
+  const pinkyCurled = isFingerCurled(hand, 20, 18);
+  return indexExtended && middleCurled && ringCurled && pinkyCurled && isThumbCurled(hand);
 }
 
 function getSlashSpeed() {
@@ -460,7 +488,14 @@ async function initHands() {
 
   hands.onResults((results) => {
     const hand = results.multiHandLandmarks && results.multiHandLandmarks[0];
-    if (!hand) return;
+    if (!hand) {
+      clearGestureSlash();
+      return;
+    }
+    if (!isIndexOnlyPose(hand)) {
+      clearGestureSlash();
+      return;
+    }
     const { width, height } = getStageSize();
     const indexTip = hand[8];
     const x = (1 - indexTip.x) * width;
