@@ -32,7 +32,12 @@ const state = {
   handsReady: false,
   handsLoopStarted: false,
   hands: null,
+  lastGestureSeenAt: 0,
 };
+
+const SLASH_TRAIL_MS = 620;
+const SLASH_SPEED_WINDOW_MS = 180;
+const GESTURE_LOST_GRACE_MS = 420;
 
 const fruitTypes = [
   { name: "西瓜", color: "#35b55f", flesh: "#ff4562", score: 10 },
@@ -91,17 +96,21 @@ function spawnFruit() {
   const { width, height } = getStageSize();
   const isBomb = Math.random() < 0.16;
   const type = fruitTypes[Math.floor(Math.random() * fruitTypes.length)];
-  const radius = randomBetween(64, 88);
+  const radius = randomBetween(82, 112);
+  const gravity = randomBetween(680, 820);
+  const startY = height + radius + randomBetween(10, 70);
+  const apexY = randomBetween(height * 0.12, height * 0.3);
+  const vy = -Math.sqrt(2 * gravity * (startY - apexY));
 
   state.fruits.push({
     id: crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
     isBomb,
     type,
     x: randomBetween(radius + 30, width - radius - 30),
-    y: height + radius + randomBetween(10, 70),
-    vx: randomBetween(-120, 120),
-    vy: randomBetween(-1040, -820),
-    gravity: randomBetween(760, 900),
+    y: startY,
+    vx: randomBetween(-140, 140),
+    vy,
+    gravity,
     radius,
     rotation: randomBetween(0, Math.PI * 2),
     spin: randomBetween(-5, 5),
@@ -113,11 +122,13 @@ function addSlashPoint(x, y, active = true) {
   const now = performance.now();
   state.pointerActive = active;
   state.slash.push({ x, y, time: now });
-  state.slash = state.slash.filter((point) => now - point.time <= 240);
+  state.slash = state.slash.filter((point) => now - point.time <= SLASH_TRAIL_MS);
 }
 
-function clearGestureSlash() {
-  state.slash = [];
+function clearGestureSlash(force = false) {
+  const now = performance.now();
+  if (!force && now - state.lastGestureSeenAt <= GESTURE_LOST_GRACE_MS) return;
+  state.slash = state.slash.filter((point) => now - point.time <= SLASH_TRAIL_MS);
   state.pointerActive = false;
 }
 
@@ -146,8 +157,11 @@ function isIndexOnlyPose(hand) {
 
 function getSlashSpeed() {
   if (state.slash.length < 2) return 0;
-  const first = state.slash[0];
-  const last = state.slash[state.slash.length - 1];
+  const now = performance.now();
+  const recent = state.slash.filter((point) => now - point.time <= SLASH_SPEED_WINDOW_MS);
+  const points = recent.length >= 2 ? recent : state.slash.slice(-2);
+  const first = points[0];
+  const last = points[points.length - 1];
   const distance = Math.hypot(last.x - first.x, last.y - first.y);
   const seconds = Math.max((last.time - first.time) / 1000, 0.016);
   return distance / seconds;
@@ -265,7 +279,7 @@ function update(dt) {
   state.particles = state.particles.filter((particle) => particle.life > 0);
 
   const now = performance.now();
-  state.slash = state.slash.filter((point) => now - point.time <= 240);
+  state.slash = state.slash.filter((point) => now - point.time <= SLASH_TRAIL_MS);
   if (now > state.comboUntil) state.combo = 0;
 
   if (state.timeLeft <= 0) {
@@ -318,7 +332,7 @@ function drawSlash() {
 
   for (let i = 1; i < state.slash.length; i += 1) {
     const age = performance.now() - state.slash[i].time;
-    const alpha = Math.max(0, 1 - age / 240);
+    const alpha = Math.max(0, 1 - age / SLASH_TRAIL_MS);
     ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
     ctx.lineWidth = 18 * alpha + 2;
     ctx.beginPath();
@@ -481,9 +495,9 @@ async function initHands() {
 
   hands.setOptions({
     maxNumHands: 1,
-    modelComplexity: 1,
-    minDetectionConfidence: 0.65,
-    minTrackingConfidence: 0.65,
+    modelComplexity: 0,
+    minDetectionConfidence: 0.55,
+    minTrackingConfidence: 0.5,
   });
 
   hands.onResults((results) => {
@@ -500,6 +514,7 @@ async function initHands() {
     const indexTip = hand[8];
     const x = (1 - indexTip.x) * width;
     const y = indexTip.y * height;
+    state.lastGestureSeenAt = performance.now();
     state.inputMode = "手势";
     addSlashPoint(x, y, true);
   });
