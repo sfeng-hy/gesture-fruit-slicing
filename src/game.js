@@ -9,7 +9,9 @@ const overlay = document.querySelector("#overlay");
 const startButton = document.querySelector("#startButton");
 const restartButton = document.querySelector("#restartButton");
 const pauseButton = document.querySelector("#pauseButton");
+const fullscreenButton = document.querySelector("#fullscreenButton");
 const statusText = document.querySelector("#statusText");
+const stageWrap = document.querySelector(".stage-wrap");
 
 const state = {
   running: false,
@@ -95,10 +97,10 @@ function spawnFruit() {
     isBomb,
     type,
     x: randomBetween(radius + 30, width - radius - 30),
-    y: height + radius,
-    vx: randomBetween(-90, 90),
-    vy: randomBetween(-760, -560),
-    gravity: randomBetween(900, 1080),
+    y: height + radius + randomBetween(10, 70),
+    vx: randomBetween(-120, 120),
+    vy: randomBetween(-1040, -820),
+    gravity: randomBetween(760, 900),
     radius,
     rotation: randomBetween(0, Math.PI * 2),
     spin: randomBetween(-5, 5),
@@ -362,6 +364,17 @@ function togglePause() {
   statusText.textContent = state.paused ? "已暂停。" : "继续游戏。";
 }
 
+async function toggleFullscreen() {
+  if (!document.fullscreenElement) {
+    await stageWrap.requestFullscreen();
+    fullscreenButton.textContent = "退出全屏";
+    return;
+  }
+
+  await document.exitFullscreen();
+  fullscreenButton.textContent = "全屏";
+}
+
 function canvasPointFromEvent(event) {
   const rect = canvas.getBoundingClientRect();
   const source = event.touches ? event.touches[0] : event;
@@ -495,6 +508,15 @@ restartButton.addEventListener("click", () => {
   resetGame();
 });
 pauseButton.addEventListener("click", togglePause);
+fullscreenButton.addEventListener("click", () => {
+  toggleFullscreen().catch(() => {
+    statusText.textContent = "当前浏览器不允许进入全屏，请检查页面权限。";
+  });
+});
+document.addEventListener("fullscreenchange", () => {
+  fullscreenButton.textContent = document.fullscreenElement ? "退出全屏" : "全屏";
+  resizeCanvas();
+});
 window.addEventListener("resize", resizeCanvas);
 
 resizeCanvas();
