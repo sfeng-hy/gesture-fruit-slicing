@@ -35,12 +35,17 @@ const state = {
   hands: null,
   lastGestureSeenAt: 0,
   audioContext: null,
+  lastGesturePoint: null,
+  gestureVelocity: { x: 0, y: 0 },
+  handsBusy: false,
 };
 
 const SLASH_TRAIL_MS = 620;
 const SLASH_SPEED_WINDOW_MS = 180;
 const GESTURE_LOST_GRACE_MS = 700;
-const SLASH_INTERPOLATE_STEP = 26;
+const SLASH_INTERPOLATE_STEP = 18;
+const SLASH_PREDICTION_MS = 90;
+const MAX_PREDICTION_DISTANCE = 96;
 
 const fruitTypes = [
   { name: "西瓜", color: "#35b55f", flesh: "#ff4562", score: 10 },
@@ -211,6 +216,12 @@ function addSlashPoint(x, y, active = true) {
   const now = performance.now();
   state.pointerActive = active;
 
+  if (state.slash[state.slash.length - 1]?.predicted) {
+    state.slash.pop();
+  }
+
+  updateGestureVelocity(x, y, now);
+
   const last = state.slash[state.slash.length - 1];
   if (last) {
     const distance = Math.hypot(x - last.x, y - last.y);
@@ -230,11 +241,59 @@ function addSlashPoint(x, y, active = true) {
   state.slash = state.slash.filter((point) => now - point.time <= SLASH_TRAIL_MS);
 }
 
+function updateGestureVelocity(x, y, time) {
+  if (!state.lastGesturePoint) {
+    state.lastGesturePoint = { x, y, time };
+    return;
+  }
+
+  const dt = Math.max((time - state.lastGesturePoint.time) / 1000, 0.016);
+  const vx = (x - state.lastGesturePoint.x) / dt;
+  const vy = (y - state.lastGesturePoint.y) / dt;
+  state.gestureVelocity.x = state.gestureVelocity.x * 0.35 + vx * 0.65;
+  state.gestureVelocity.y = state.gestureVelocity.y * 0.35 + vy * 0.65;
+  state.lastGesturePoint = { x, y, time };
+}
+
+function addPredictedSlashPoint() {
+  if (!state.lastGesturePoint) return;
+
+  const now = performance.now();
+  const age = now - state.lastGesturePoint.time;
+  if (age > GESTURE_LOST_GRACE_MS) return;
+
+  const predictSeconds = Math.min(age + SLASH_PREDICTION_MS, SLASH_PREDICTION_MS) / 1000;
+  const rawDx = state.gestureVelocity.x * predictSeconds;
+  const rawDy = state.gestureVelocity.y * predictSeconds;
+  const distance = Math.hypot(rawDx, rawDy);
+  if (distance < 12) return;
+
+  const scale = Math.min(1, MAX_PREDICTION_DISTANCE / distance);
+  const predicted = {
+    x: state.lastGesturePoint.x + rawDx * scale,
+    y: state.lastGesturePoint.y + rawDy * scale,
+    time: now,
+    predicted: true,
+  };
+
+  const last = state.slash[state.slash.length - 1];
+  if (last && last.predicted) {
+    last.x = predicted.x;
+    last.y = predicted.y;
+    last.time = predicted.time;
+    return;
+  }
+
+  state.slash.push(predicted);
+}
+
 function clearGestureSlash(force = false) {
   const now = performance.now();
   if (!force && now - state.lastGestureSeenAt <= GESTURE_LOST_GRACE_MS) return;
   state.slash = state.slash.filter((point) => now - point.time <= SLASH_TRAIL_MS);
   state.pointerActive = false;
+  state.lastGesturePoint = null;
+  state.gestureVelocity = { x: 0, y: 0 };
 }
 
 function isFingerExtended(hand, tipIndex, pipIndex) {
@@ -263,7 +322,8 @@ function isIndexOnlyPose(hand) {
 function getSlashSpeed() {
   if (state.slash.length < 2) return 0;
   const now = performance.now();
-  const recent = state.slash.filter((point) => now - point.time <= SLASH_SPEED_WINDOW_MS);
+  const realPoints = state.slash.filter((point) => !point.predicted);
+  const recent = realPoints.filter((point) => now - point.time <= SLASH_SPEED_WINDOW_MS);
   const points = recent.length >= 2 ? recent : state.slash.slice(-2);
   const first = points[0];
   const last = points[points.length - 1];
@@ -399,6 +459,7 @@ function update(dt) {
   state.particles = state.particles.filter((particle) => particle.life > 0);
 
   const now = performance.now();
+  addPredictedSlashPoint();
   state.slash = state.slash.filter((point) => now - point.time <= SLASH_TRAIL_MS);
   if (now > state.comboUntil) state.combo = 0;
 
@@ -581,8 +642,8 @@ async function startCameraPreview() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: 640 },
+        height: { ideal: 360 },
         facingMode: "user",
       },
       audio: false,
@@ -651,11 +712,14 @@ function startHandsLoop() {
   state.handsLoopStarted = true;
 
   const detect = async () => {
-    if (state.cameraReady && cameraVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+    if (state.cameraReady && !state.handsBusy && cameraVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
       try {
+        state.handsBusy = true;
         await state.hands.send({ image: cameraVideo });
       } catch (error) {
         statusText.textContent = "手势识别暂时不可用，可继续用鼠标/触控切割。";
+      } finally {
+        state.handsBusy = false;
       }
     }
     requestAnimationFrame(detect);
